@@ -188,7 +188,9 @@ impl Registry {
                     current_key = Some(key);
                 }
                 Element::Value(value_name, value) => {
-                    if let Some(key) = current_key.as_mut() {
+                    if let Some(key) = current_key.as_mut()
+                        && key.kind != KeyKind::Delete
+                    {
                         key.insert(value_name, Value::from_raw(value, out.format));
                     }
                 }
@@ -196,7 +198,9 @@ impl Registry {
                     out.insert_wine_option(option);
                 }
                 Element::WineKeyOption(option) => {
-                    if let Some(key) = current_key.as_mut() {
+                    if let Some(key) = current_key.as_mut()
+                        && key.kind != KeyKind::Delete
+                    {
                         key.insert_wine_option(option);
                     }
                 }
@@ -1846,6 +1850,22 @@ WINE REGISTRY Version 2
                     .with("extra", Value::Dword(3)),
             ),
             reg
+        );
+    }
+
+    #[test]
+    fn deleted_key_ignores_values_and_options() {
+        let input = "\
+WINE REGISTRY Version 2
+
+[-Software\\\\Foo]
+#link
+\"ignored\"=\"1\"
+";
+        let deserialized = Registry::deserialize(input).unwrap();
+        assert_eq!(
+            Registry::new(Format::Wine2).with(r"Software\Foo", Key::deleted()),
+            deserialized
         );
     }
 }

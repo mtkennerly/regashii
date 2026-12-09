@@ -83,7 +83,7 @@ pub fn key(name: &KeyName, key: &Key, format: Format) -> String {
             lines.push(key_added(name, key.addendum.as_ref(), format));
         }
         KeyKind::Delete => {
-            lines.push(key_deleted(name, format));
+            return key_deleted(name, format);
         }
     }
 
@@ -203,11 +203,20 @@ mod tests {
 
     #[test_case("[foo]", "foo", Key::new() ; "add")]
     #[test_case("[-foo]", "foo", Key::deleted() ; "delete")]
+    #[test_case("[-foo]", "foo", Key::deleted().with("a", crate::Value::Dword(1)).with_wine_option(wine::KeyOption::Link) ; "delete ignores values and wine options")]
     #[test_case("[foo] bar", "foo", Key::new().with_addendum("bar".to_string()) ; "addendum")]
     #[test_case(r"[foo\bar]", r"foo\bar", Key::new() ; "one backslash")]
     #[test_case(r"[foo\bar]", r"foo\\bar", Key::new() ; "multiple backslashes")]
     fn valid_keys(raw: &str, name: &str, parsed: Key) {
         assert_eq!(raw.to_string(), key(&KeyName::new(name), &parsed, Format::Regedit5));
+    }
+
+    #[test]
+    fn deleted_key_wine2_omits_values_and_options() {
+        let deleted = Key::deleted()
+            .with("a", crate::Value::Dword(1))
+            .with_wine_option(wine::KeyOption::Link);
+        assert_eq!("[-foo]", key(&KeyName::new("foo"), &deleted, Format::Wine2));
     }
 
     #[test_case(r#"foo\bar"#, r#"foo\\bar"# ; "regular backslash")]

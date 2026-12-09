@@ -41,6 +41,8 @@
     instead of `Value::Delete`.
   * `Registry::insert` with `KeyKind::Replace` now discards the previous key's values,
     Wine options, addendum, and casing (matching `Delete` followed by `Add` and `Registry::apply`).
+  * Deleted keys (`KeyKind::Delete`) now ignore attached values and Wine key options
+    during both serialization and deserialization.
 
 ## v0.4.0 (2025-03-28)
 
