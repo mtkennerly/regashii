@@ -1,5 +1,7 @@
 ## Unreleased
 
+* Added:
+  * `Registry::get` and `Key::get` for case-insensitive lookups.
 * Fixed:
   * Unrecognized Wine global/key options (e.g., `#foo`) and empty `#class=""` directives
     no longer swallow the rest of the file or halt parsing during deserialization.

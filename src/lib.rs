@@ -40,6 +40,16 @@ impl Registry {
         &self.keys
     }
 
+    /// Look up a key case-insensitively.
+    pub fn get(&self, name: &KeyName) -> Option<&Key> {
+        if let Some(key) = self.keys.get(name) {
+            return Some(key);
+        }
+
+        let known = self.key_names.get(&name.to_lowercase())?;
+        self.keys.get(known)
+    }
+
     /// Stored Wine options.
     pub fn wine_options(&self) -> &BTreeSet<wine::GlobalOption> {
         &self.wine_options
@@ -419,6 +429,16 @@ impl Key {
     /// This key's values.
     pub fn values(&self) -> &BTreeMap<ValueName, Value> {
         &self.values
+    }
+
+    /// Look up a value case-insensitively.
+    pub fn get(&self, name: &ValueName) -> Option<&Value> {
+        if let Some(value) = self.values.get(name) {
+            return Some(value);
+        }
+
+        let known = self.value_names.get(&name.to_lowercase())?;
+        self.values.get(known)
     }
 
     /// This key's addendum (text after key name).
@@ -1733,5 +1753,26 @@ WINE REGISTRY Version 2
                 ),
             base
         );
+    }
+
+    #[test]
+    fn get_case_insensitive() {
+        let mut reg = Registry::new(Format::Regedit5).with(
+            r"HKEY_CURRENT_USER\Software\Foo",
+            Key::new()
+                .with(ValueName::Default, Value::Sz("def".to_string()))
+                .with("Bar", Value::Dword(42)),
+        );
+
+        let key = reg.get(&KeyName::new(r"hkey_current_user\software\foo\")).unwrap();
+        assert_eq!(Some(&Value::Sz("def".to_string())), key.get(&ValueName::Default));
+        assert_eq!(Some(&Value::Dword(42)), key.get(&ValueName::named("Bar")));
+        assert_eq!(Some(&Value::Dword(42)), key.get(&ValueName::named("bAr")));
+        assert_eq!(None, key.get(&ValueName::named("missing")));
+
+        assert_eq!(None, reg.get(&KeyName::new(r"HKEY_CURRENT_USER\Software\Missing")));
+
+        reg.remove(&KeyName::new(r"hkey_current_user\software\foo"));
+        assert_eq!(None, reg.get(&KeyName::new(r"HKEY_CURRENT_USER\Software\Foo")));
     }
 }
