@@ -361,9 +361,14 @@ fn value_dword(input: &str) -> IResult<&str, RawValue> {
     let (input, _) = tag("dword:")(input)?;
     let (input, _) = space0(input)?;
 
-    let (input, read) = take_while_m_n(8, 8, |x: char| x.is_ascii_hexdigit())(input)?;
+    let (input, read) = take_while_m_n(1, 8, |x: char| x.is_ascii_hexdigit())(input)?;
 
-    let value = u32::from_str_radix(read, 16).unwrap();
+    let Ok(value) = u32::from_str_radix(read, 16) else {
+        return Err(nom::Err::Error(nom::error::Error::new(
+            input,
+            nom::error::ErrorKind::HexDigit,
+        )));
+    };
 
     Ok((input, RawValue::Dword(value)))
 }
@@ -630,6 +635,7 @@ mod tests {
 
     #[test_case("@=\"foo\"\"", Format::Regedit5 ; "sz with unmatched quote")]
     #[test_case("@=str:\"foo\"\"", Format::Wine2 ; "str with unmatched quote")]
+    #[test_case("@=dword:000000001", Format::Regedit5 ; "dword with more than 8 hex digits")]
     fn invalid_named_values_none(raw: &str, format: Format) {
         assert_eq!(None, named_value(raw, format).unwrap().1);
     }
@@ -653,8 +659,11 @@ mod tests {
     #[test_case("\"\"", RawValue::Sz("".to_string()) ; "sz empty")]
     #[test_case("\"foo\"", RawValue::Sz("foo".to_string()) ; "sz simple")]
     #[test_case(r#""sp\\ec\"ial""#, RawValue::Sz(r#"sp\ec"ial"#.to_string()) ; "sz escaped characters")]
+    #[test_case("dword:0", RawValue::Dword(0) ; "dword 0 unpadded")]
+    #[test_case("dword:ff", RawValue::Dword(255) ; "dword 255 unpadded")]
     #[test_case("dword:00000000", RawValue::Dword(0) ; "dword 0")]
     #[test_case("dword:000000ff", RawValue::Dword(255) ; "dword 255")]
+    #[test_case("dword:ffffffff", RawValue::Dword(u32::MAX) ; "dword max")]
     #[test_case("-", RawValue::Delete ; "delete")]
     #[test_case("hex:", RawValue::Hex { kind: Kind::Binary, bytes: vec![] } ; "hex empty")]
     #[test_case("hex:61", RawValue::Hex { kind: Kind::Binary, bytes: vec![0x61] } ; "hex a")]

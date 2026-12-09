@@ -35,6 +35,7 @@
     in non-Wine formats) are now skipped instead of silently truncating the rest of the file.
   * Fixed BOM stripping and encoding detection for UTF-8-with-BOM and UTF-16BE-with-BOM files.
   * Header-only registry files without a trailing newline now deserialize instead of returning `UnknownFormat`.
+  * `dword:` values with 1–7 hex digits (unpadded) are now accepted during deserialization.
 
 ## v0.4.0 (2025-03-28)
 
