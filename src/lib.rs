@@ -198,7 +198,7 @@ impl Registry {
                     }
                 }
                 Element::WineGlobalOption(option) => {
-                    out.wine_options.insert(option);
+                    out.insert_wine_option(option);
                 }
                 Element::WineKeyOption(option) => {
                     if let Some(key) = current_key.as_mut() {
@@ -1774,5 +1774,17 @@ WINE REGISTRY Version 2
 
         reg.remove(&KeyName::new(r"hkey_current_user\software\foo"));
         assert_eq!(None, reg.get(&KeyName::new(r"HKEY_CURRENT_USER\Software\Foo")));
+    }
+
+    #[test]
+    fn wine_v2_duplicate_arch() {
+        let input = "\
+WINE REGISTRY Version 2
+#arch=win32
+#arch=win64
+";
+        let expected = Registry::new(Format::Wine2).with_wine_option(wine::GlobalOption::Arch("win64".to_string()));
+
+        assert_eq!(expected, Registry::deserialize(input).unwrap());
     }
 }
