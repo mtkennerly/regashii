@@ -22,6 +22,9 @@
     when the byte length is not 4.
   * Multiple Wine global options now serialize on separate lines instead of being concatenated
     onto a single line.
+  * `Registry::apply`, `Key::apply`, `Registry::insert`, and `insert_wine_option` now merge
+    Wine options by variant (replacing conflicting `Arch`, `Time`, or `Class` options while
+    preserving other options) instead of overwriting the entire option set or keeping duplicates.
 
 ## v0.4.0 (2025-03-28)
 

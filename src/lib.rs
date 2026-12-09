@@ -95,7 +95,9 @@ impl Registry {
                     for (value_name, value) in key.values {
                         stored.insert(value_name, value);
                     }
-                    stored.wine_options.extend(key.wine_options);
+                    for option in key.wine_options {
+                        stored.insert_wine_option(option);
+                    }
                     if key.addendum.is_some() {
                         stored.addendum = key.addendum;
                     }
@@ -119,7 +121,11 @@ impl Registry {
     }
 
     /// Add a Wine option.
+    /// Replaces any existing option of the same singleton variant (`Arch`).
     pub fn insert_wine_option(&mut self, option: wine::GlobalOption) {
+        if matches!(option, wine::GlobalOption::Arch(_)) {
+            self.wine_options.retain(|x| !matches!(x, wine::GlobalOption::Arch(_)));
+        }
         self.wine_options.insert(option);
     }
 
@@ -240,8 +246,8 @@ impl Registry {
     /// Apply the changes defined in another registry.
     ///
     /// If both registries use a Wine format,
-    /// then the options from the patch registry take precedence,
-    /// but we won't remove options from the base registry if the patch doesn't have any.
+    /// then Wine options from the patch registry are merged into the base registry
+    /// (replacing any conflicting `Arch`, `Time`, or `Class` option while preserving other options).
     /// Otherwise, Wine options are ignored.
     ///
     /// Likewise, addenda from the patch take precedence,
@@ -277,8 +283,10 @@ impl Registry {
             }
         }
 
-        if wine && !other.wine_options.is_empty() {
-            self.wine_options = other.wine_options;
+        if wine {
+            for option in other.wine_options {
+                self.insert_wine_option(option);
+            }
         }
     }
 }
@@ -485,7 +493,17 @@ impl Key {
     }
 
     /// Add a Wine option.
+    /// Replaces any existing option of the same singleton variant (`Time`, `Class`).
     pub fn insert_wine_option(&mut self, option: wine::KeyOption) {
+        match &option {
+            wine::KeyOption::Time(_) => {
+                self.wine_options.retain(|x| !matches!(x, wine::KeyOption::Time(_)));
+            }
+            wine::KeyOption::Class(_) => {
+                self.wine_options.retain(|x| !matches!(x, wine::KeyOption::Class(_)));
+            }
+            wine::KeyOption::Link | wine::KeyOption::Other(_) => {}
+        }
         self.wine_options.insert(option);
     }
 
@@ -530,8 +548,10 @@ impl Key {
             self.addendum = other.addendum;
         }
 
-        if wine && !other.wine_options.is_empty() {
-            self.wine_options = other.wine_options;
+        if wine {
+            for option in other.wine_options {
+                self.insert_wine_option(option);
+            }
         }
     }
 }
@@ -1644,5 +1664,74 @@ WINE REGISTRY Version 2
             serialized
         );
         assert_eq!(registry, Registry::deserialize(&serialized).unwrap());
+    }
+
+    #[test]
+    fn apply_merges_wine_options_by_variant() {
+        let mut base = Registry::new(Format::Wine2)
+            .with_wine_option(wine::GlobalOption::Arch("win64".to_string()))
+            .with_wine_option(wine::GlobalOption::Other("base=1".to_string()))
+            .with(
+                r"Software\regashii",
+                Key::new()
+                    .with_wine_option(wine::KeyOption::Time("111".to_string()))
+                    .with_wine_option(wine::KeyOption::Class("MyClass".to_string()))
+                    .with_wine_option(wine::KeyOption::Link)
+                    .with_wine_option(wine::KeyOption::Other("kbase=1".to_string())),
+            );
+
+        let patch = Registry::new(Format::Wine2)
+            .with_wine_option(wine::GlobalOption::Other("patch=2".to_string()))
+            .with(
+                r"Software\regashii",
+                Key::new()
+                    .with_wine_option(wine::KeyOption::Time("222".to_string()))
+                    .with_wine_option(wine::KeyOption::Other("kpatch=2".to_string())),
+            );
+
+        base.apply(patch);
+
+        assert_eq!(
+            Registry::new(Format::Wine2)
+                .with_wine_option(wine::GlobalOption::Arch("win64".to_string()))
+                .with_wine_option(wine::GlobalOption::Other("base=1".to_string()))
+                .with_wine_option(wine::GlobalOption::Other("patch=2".to_string()))
+                .with(
+                    r"Software\regashii",
+                    Key::new()
+                        .with_wine_option(wine::KeyOption::Time("222".to_string()))
+                        .with_wine_option(wine::KeyOption::Class("MyClass".to_string()))
+                        .with_wine_option(wine::KeyOption::Link)
+                        .with_wine_option(wine::KeyOption::Other("kbase=1".to_string()))
+                        .with_wine_option(wine::KeyOption::Other("kpatch=2".to_string())),
+                ),
+            base
+        );
+
+        // Patching Arch and Class replaces only those variants.
+        let arch_patch = Registry::new(Format::Wine2)
+            .with_wine_option(wine::GlobalOption::Arch("win32".to_string()))
+            .with(
+                r"Software\regashii",
+                Key::new().with_wine_option(wine::KeyOption::Class("NewClass".to_string())),
+            );
+        base.apply(arch_patch);
+
+        assert_eq!(
+            Registry::new(Format::Wine2)
+                .with_wine_option(wine::GlobalOption::Arch("win32".to_string()))
+                .with_wine_option(wine::GlobalOption::Other("base=1".to_string()))
+                .with_wine_option(wine::GlobalOption::Other("patch=2".to_string()))
+                .with(
+                    r"Software\regashii",
+                    Key::new()
+                        .with_wine_option(wine::KeyOption::Time("222".to_string()))
+                        .with_wine_option(wine::KeyOption::Class("NewClass".to_string()))
+                        .with_wine_option(wine::KeyOption::Link)
+                        .with_wine_option(wine::KeyOption::Other("kbase=1".to_string()))
+                        .with_wine_option(wine::KeyOption::Other("kpatch=2".to_string())),
+                ),
+            base
+        );
     }
 }
