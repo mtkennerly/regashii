@@ -188,7 +188,7 @@ pub fn wine_key_options(options: &BTreeSet<wine::KeyOption>) -> Vec<String> {
 
 pub fn wine_key_option(option: &wine::KeyOption) -> String {
     match option {
-        wine::KeyOption::Class(class) => format!("#class=\"{class}\""),
+        wine::KeyOption::Class(class) => format!("#class={}", quoted(&escape_wine(class, true, false))),
         wine::KeyOption::Time(time) => format!("#time={time}"),
         wine::KeyOption::Link => "#link".to_string(),
         wine::KeyOption::Other(other) => format!("#{other}"),
@@ -296,6 +296,7 @@ mod tests {
 
     #[test_case("#time=1f", wine::KeyOption::Time("1f".to_string()) ; "time")]
     #[test_case("#class=\"foo\"", wine::KeyOption::Class("foo".to_string()) ; "class")]
+    #[test_case(r#"#class="a\"b\\c\t\x00e9""#, wine::KeyOption::Class("a\"b\\c\té".to_string()) ; "class escaped")]
     #[test_case("#link", wine::KeyOption::Link ; "link")]
     #[test_case("#foo", wine::KeyOption::Other("foo".to_string()) ; "other")]
     fn valid_wine_key_options(raw: &str, parsed: wine::KeyOption) {

@@ -43,6 +43,7 @@
     Wine options, addendum, and casing (matching `Delete` followed by `Add` and `Registry::apply`).
   * Deleted keys (`KeyKind::Delete`) now ignore attached values and Wine key options
     during both serialization and deserialization.
+  * Wine `#class="..."` key options now use Wine string escaping on serialize and deserialize.
 
 ## v0.4.0 (2025-03-28)
 

@@ -464,9 +464,10 @@ pub fn wine_key_option(input: &str) -> IResult<&str, wine::KeyOption> {
     let (input, line) = take_while(|x| !matches!(x, '\n' | '\r'))(input)?;
 
     if let Some(rest) = line.strip_prefix("class=\"")
-        && let Some(class) = rest.strip_suffix('"')
+        && let Ok((tail, class)) = unescape_wine(rest, '"')
+        && tail == "\""
     {
-        return Ok((input, wine::KeyOption::Class(class.to_string())));
+        return Ok((input, wine::KeyOption::Class(class)));
     }
 
     if let Some(time) = line.strip_prefix("time=")
@@ -766,9 +767,11 @@ mod tests {
     #[test_case("#time=\n\"a\"=\"b\"", "\n\"a\"=\"b\"", wine::KeyOption::Other("time=".to_string()) ; "time empty")]
     #[test_case("#time=xyz\n\"a\"=\"b\"", "\n\"a\"=\"b\"", wine::KeyOption::Other("time=xyz".to_string()) ; "time non-hex")]
     #[test_case("#class=\"foo\"", "", wine::KeyOption::Class("foo".to_string()) ; "class")]
+    #[test_case(r#"#class="a\"b\\c\t\x00e9""#, "", wine::KeyOption::Class("a\"b\\c\té".to_string()) ; "class escaped")]
     #[test_case("#class=\"\"", "", wine::KeyOption::Class("".to_string()) ; "class empty")]
     #[test_case("#class=\"\"\n\"a\"=\"b\"", "\n\"a\"=\"b\"", wine::KeyOption::Class("".to_string()) ; "class empty multiline")]
     #[test_case("#class=\"unterminated\n\"a\"=\"b\"", "\n\"a\"=\"b\"", wine::KeyOption::Other("class=\"unterminated".to_string()) ; "class unterminated")]
+    #[test_case("#class=\"foo\\\"\n\"a\"=\"b\"", "\n\"a\"=\"b\"", wine::KeyOption::Other("class=\"foo\\\"".to_string()) ; "class escaped quote without closing")]
     #[test_case("#link", "", wine::KeyOption::Link ; "link")]
     #[test_case("#link\n\"a\"=\"b\"", "\n\"a\"=\"b\"", wine::KeyOption::Link ; "link multiline")]
     #[test_case("#linker\n\"a\"=\"b\"", "\n\"a\"=\"b\"", wine::KeyOption::Other("linker".to_string()) ; "link prefix other")]
