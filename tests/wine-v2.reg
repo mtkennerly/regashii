@@ -9,7 +9,7 @@ WINE REGISTRY Version 2
 "binary-a"=hex:61
 "dword-1"=dword:00000001
 "expand-sz-a"=str(2):"a"
-"multi-sz-a-b"=str(7):"a\0b"
+"multi-sz-a-b"=str(7):"a\0b\0"
 "sz-a"="a"
 "sz-str"=str:"x"
 "sz-empty"=str:""

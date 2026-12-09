@@ -639,7 +639,12 @@ impl Value {
                 match kind {
                     Kind::Sz => Self::Sz(data),
                     Kind::ExpandSz => Self::ExpandSz(data),
-                    Kind::MultiSz => Self::MultiSz(data.split('\0').map(|x| x.to_string()).collect()),
+                    Kind::MultiSz => Self::MultiSz(
+                        data.split('\0')
+                            .filter(|x| !x.is_empty())
+                            .map(|x| x.to_string())
+                            .collect(),
+                    ),
                     _ => Self::Delete, // Invalid
                 }
             }
@@ -770,9 +775,18 @@ impl Value {
             },
             Value::MultiSz(xs) => {
                 if format.is_wine() {
+                    let mut data = String::new();
+                    for x in xs {
+                        let x = x.trim_end_matches('\0');
+                        if x.is_empty() {
+                            continue;
+                        }
+                        data.push_str(x);
+                        data.push('\0');
+                    }
                     return RawValue::Str {
                         kind: Kind::MultiSz,
-                        data: xs.join("\0"),
+                        data,
                     };
                 }
 
@@ -1316,7 +1330,7 @@ WINE REGISTRY Version 2
 "binary-a"=hex:61
 "dword-1"=dword:00000001
 "expand-sz-a"=str(2):"a"
-"multi-sz-a-b"=str(7):"a\0b"
+"multi-sz-a-b"=str(7):"a\0b\0"
 "sz-a"="a"
 "sz-empty"=""
 "sz-str"="x"
@@ -1454,5 +1468,58 @@ WINE REGISTRY Version 2
         );
 
         assert_eq!(expected, Registry::deserialize(input).unwrap());
+    }
+
+    #[test]
+    fn wine_v2_multi_sz() {
+        let input = "\
+WINE REGISTRY Version 2
+
+[Software\\\\regashii]
+\"empty\"=str(7):\"\"
+\"single\"=str(7):\"a\\0\"
+\"pair\"=str(7):\"a\\0b\\0\"
+\"pair-no-trailing-nul\"=str(7):\"a\\0b\"
+";
+        let deserialized = Registry::deserialize(input).unwrap();
+        let expected = Registry::new(Format::Wine2).with(
+            r"Software\regashii",
+            Key::new()
+                .with("empty", Value::MultiSz(vec![]))
+                .with("single", Value::MultiSz(vec!["a".to_string()]))
+                .with("pair", Value::MultiSz(vec!["a".to_string(), "b".to_string()]))
+                .with(
+                    "pair-no-trailing-nul",
+                    Value::MultiSz(vec!["a".to_string(), "b".to_string()]),
+                ),
+        );
+        assert_eq!(expected, deserialized);
+
+        let serialized = Registry::new(Format::Wine2)
+            .with(
+                r"Software\regashii",
+                Key::new()
+                    .with("empty", Value::MultiSz(vec![]))
+                    .with("only-empty", Value::MultiSz(vec!["".to_string()]))
+                    .with("single", Value::MultiSz(vec!["a".to_string()]))
+                    .with(
+                        "pair",
+                        Value::MultiSz(vec!["a".to_string(), "".to_string(), "b".to_string()]),
+                    ),
+            )
+            .serialize();
+        assert_eq!(
+            r#"
+WINE REGISTRY Version 2
+
+[Software\\regashii]
+"empty"=str(7):""
+"only-empty"=str(7):""
+"pair"=str(7):"a\0b\0"
+"single"=str(7):"a\0"
+"#
+            .trim_start(),
+            serialized
+        );
     }
 }
