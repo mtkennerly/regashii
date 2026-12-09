@@ -39,13 +39,13 @@ fn push_utf16_unit(out: &mut String, pending_high: &mut Option<u16>, unit: u16) 
     }
 }
 
-fn unescape_wine(input: &str, stop_at_quote: bool) -> IResult<&str, String> {
+fn unescape_wine(input: &str, terminator: char) -> IResult<&str, String> {
     let mut out = String::new();
     let mut pending_high: Option<u16> = None;
     let mut chars = input.char_indices().peekable();
 
     while let Some((idx, ch)) = chars.next() {
-        if stop_at_quote && ch == '"' {
+        if ch == terminator {
             flush_surrogate(&mut out, &mut pending_high);
             return Ok((&input[idx..], out));
         }
@@ -93,15 +93,10 @@ fn unescape_wine(input: &str, stop_at_quote: bool) -> IResult<&str, String> {
         }
     }
 
-    if stop_at_quote {
-        return Err(nom::Err::Error(nom::error::Error::new(
-            input,
-            nom::error::ErrorKind::Tag,
-        )));
-    }
-
-    flush_surrogate(&mut out, &mut pending_high);
-    Ok(("", out))
+    Err(nom::Err::Error(nom::error::Error::new(
+        input,
+        nom::error::ErrorKind::Tag,
+    )))
 }
 
 pub fn registry(raw: &str) -> Result<(Format, Vec<Element>), error::Deserialize> {
@@ -249,16 +244,16 @@ pub fn key(input: &str, format: Format) -> IResult<&str, Option<(KeyName, Key)>>
 
     let (input_out, line) = take_till(|x| x == '\n' || x == '\r')(input)?;
 
-    let (name, tail) = match line.rfind("]") {
-        Some(i) => (&line[..i], &line[i + 1..]),
-        None => return Ok((input_out, None)),
-    };
-
-    let name = if format.is_wine() {
-        let (_input, name) = unescape_wine(name, false)?;
-        name
+    let (name, tail) = if format.is_wine() {
+        let Ok((rest, name)) = unescape_wine(line, ']') else {
+            return Ok((input_out, None));
+        };
+        (name, rest.strip_prefix(']').unwrap_or(rest))
     } else {
-        name.to_string()
+        match line.rfind("]") {
+            Some(i) => (line[..i].to_string(), &line[i + 1..]),
+            None => return Ok((input_out, None)),
+        }
     };
 
     let addendum = tail.split(';').next().unwrap().trim().to_string();
@@ -325,7 +320,7 @@ fn specific_value_name(input: &str) -> IResult<&str, ValueName> {
 }
 
 fn specific_value_name_wine(input: &str) -> IResult<&str, ValueName> {
-    let (input, read) = delimited(char('"'), |i| unescape_wine(i, true), char('"'))(input)?;
+    let (input, read) = delimited(char('"'), |i| unescape_wine(i, '"'), char('"'))(input)?;
     if read.is_empty() {
         return Err(nom::Err::Error(nom::error::Error::new(
             input,
@@ -376,7 +371,7 @@ fn value_sz(input: &str) -> IResult<&str, RawValue> {
 }
 
 fn value_sz_wine(input: &str) -> IResult<&str, RawValue> {
-    let (input, read) = delimited(char('"'), |i| unescape_wine(i, true), char('"'))(input)?;
+    let (input, read) = delimited(char('"'), |i| unescape_wine(i, '"'), char('"'))(input)?;
 
     Ok((input, RawValue::Sz(read)))
 }
@@ -429,7 +424,7 @@ fn value_str(input: &str) -> IResult<&str, RawValue> {
     let (input, _) = char(':')(input)?;
     let (input, _) = space0(input)?;
 
-    let (input, data) = delimited(char('"'), |i| unescape_wine(i, true), char('"'))(input)?;
+    let (input, data) = delimited(char('"'), |i| unescape_wine(i, '"'), char('"'))(input)?;
 
     Ok((input, RawValue::Str { kind, data }))
 }
@@ -576,6 +571,9 @@ mod tests {
     #[test_case(r#"foo\bar"#, r#"[foo\\bar]"# ; "regular backslash")]
     #[test_case(r#"foo"bar"#, r#"[foo"bar]"# ; "quote")]
     #[test_case(r#"fo[o]bar"#, r#"[fo\[o\]bar]"# ; "bracket")]
+    #[test_case(r#"foo]"#, r#"[foo\]]"# ; "trailing escaped bracket")]
+    #[test_case("foo", "[foo] ; [comment]" ; "bracket in trailing comment")]
+    #[test_case("foo", "[foo] 12345 ; [comment]" ; "addendum and bracket in trailing comment")]
     #[test_case("foo\tbar", r"[foo\tbar]" ; "tab")]
     #[test_case("caféabc", r"[caf\x00e9abc]" ; "zero-padded Unicode")]
     #[test_case("caféxyz", r"[caf\xe9xyz]" ; "short hex escape")]
@@ -584,6 +582,15 @@ mod tests {
     #[test_case(r"Control Panel\International\🌎🌏🌍", r"[Control Panel\\International\\\xd83c\xdf0e\xd83c\xdf0f\xd83c\xdf0d]" ; "surrogate pair")]
     fn escaped_keys_wine(unescaped: &str, raw: &str) {
         assert_eq!(unescaped, key(raw, Format::Wine2).unwrap().1.unwrap().0.0.as_str());
+    }
+
+    #[test]
+    fn wine_key_with_bracket_in_comment_and_unclosed_bracket() {
+        assert_eq!(
+            Some((KeyName::new("foo"), Key::new().with_addendum("12345".to_string()))),
+            key("[foo] 12345 ; [comment]", Format::Wine2).unwrap().1
+        );
+        assert_eq!(None, key(r"[foo\]", Format::Wine2).unwrap().1);
     }
 
     #[test_case("@=\"a\"", ValueName::Default, RawValue::Sz("a".to_string()) ; "simple")]
