@@ -669,12 +669,12 @@ impl Value {
                     | Kind::ResourceRequirementsList
                     | Kind::Unknown(_) => fallback,
                     Kind::Sz => match format {
-                        Format::Regedit5 => Self::Sz(fallback!(etc::utf16_bytes_to_str(bytes))),
-                        Format::Regedit4 | Format::Wine2 => Self::Sz(fallback!(etc::ascii_bytes_to_str(bytes))),
+                        Format::Regedit5 | Format::Wine2 => Self::Sz(fallback!(etc::utf16_bytes_to_str(bytes))),
+                        Format::Regedit4 => Self::Sz(fallback!(etc::ascii_bytes_to_str(bytes))),
                     },
                     Kind::ExpandSz => match format {
-                        Format::Regedit5 => Self::ExpandSz(fallback!(etc::utf16_bytes_to_str(bytes))),
-                        Format::Regedit4 | Format::Wine2 => Self::ExpandSz(fallback!(etc::ascii_bytes_to_str(bytes))),
+                        Format::Regedit5 | Format::Wine2 => Self::ExpandSz(fallback!(etc::utf16_bytes_to_str(bytes))),
+                        Format::Regedit4 => Self::ExpandSz(fallback!(etc::ascii_bytes_to_str(bytes))),
                     },
                     Kind::Binary => Self::Binary(bytes),
                     Kind::Dword => {
@@ -690,10 +690,10 @@ impl Value {
                     }
                     Kind::MultiSz => {
                         let flat = match format {
-                            Format::Regedit5 => {
+                            Format::Regedit5 | Format::Wine2 => {
                                 fallback!(etc::utf16_bytes_to_str(bytes))
                             }
-                            Format::Regedit4 | Format::Wine2 => {
+                            Format::Regedit4 => {
                                 fallback!(etc::ascii_bytes_to_str(bytes))
                             }
                         };
@@ -1421,5 +1421,38 @@ WINE REGISTRY Version 2
 
         let reparsed = Registry::deserialize(&serialized).unwrap();
         assert_eq!(original, reparsed);
+    }
+
+    #[test]
+    fn wine_v2_hex_strings_utf16le() {
+        let input = "\
+WINE REGISTRY Version 2
+
+[Software\\\\regashii]
+\"sz\"=hex(1):61,00,62,00,00,00
+\"sz-unterminated\"=hex(1):61,00,62,00
+\"sz-unicode\"=hex(1):42,30,00,00
+\"sz-invalid\"=hex(1):61,00,62
+\"expand\"=hex(2):61,00,62,00,00,00
+\"multi\"=hex(7):61,00,62,00,00,00,63,00,00,00,00,00
+";
+        let expected = Registry::new(Format::Wine2).with(
+            r"Software\regashii",
+            Key::new()
+                .with("sz", Value::Sz("ab".to_string()))
+                .with("sz-unterminated", Value::Sz("ab".to_string()))
+                .with("sz-unicode", Value::Sz("あ".to_string()))
+                .with(
+                    "sz-invalid",
+                    Value::Hex {
+                        kind: Kind::Sz,
+                        bytes: vec![0x61, 0x00, 0x62],
+                    },
+                )
+                .with("expand", Value::ExpandSz("ab".to_string()))
+                .with("multi", Value::MultiSz(vec!["ab".to_string(), "c".to_string()])),
+        );
+
+        assert_eq!(expected, Registry::deserialize(input).unwrap());
     }
 }

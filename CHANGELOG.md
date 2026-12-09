@@ -8,6 +8,8 @@
     * Decode Wine escapes in a single pass so literal sequences like `\\x1234` are not double-unescaped.
     * Support Wine C escapes (`\a`, `\b`, `\e`, `\f`, `\t`, `\v`) and control characters (`< 0x20`, `0x7f`)
       on both serialize and deserialize.
+  * `Format::Wine2` now decodes `hex(1)`, `hex(2)`, and `hex(7)` values as UTF-16LE
+    instead of ASCII/UTF-8.
 
 ## v0.4.0 (2025-03-28)
 
