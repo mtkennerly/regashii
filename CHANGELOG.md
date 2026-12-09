@@ -1,3 +1,9 @@
+## Unreleased
+
+* Fixed:
+  * Unrecognized Wine global/key options (e.g., `#foo`) and empty `#class=""` directives
+    no longer swallow the rest of the file or halt parsing during deserialization.
+
 ## v0.4.0 (2025-03-28)
 
 * Added:

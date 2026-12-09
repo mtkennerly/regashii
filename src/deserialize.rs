@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use nom::{
     AsChar, IResult,
     branch::alt,
-    bytes::complete::{escaped_transform, tag, take_till, take_till1, take_while, take_while_m_n, take_while1},
+    bytes::complete::{escaped_transform, tag, take_till, take_till1, take_while, take_while_m_n},
     character::complete::{char, hex_digit1, line_ending, none_of, space0, space1},
     combinator::{eof, opt, value},
     multi::{fold_many0, many1, separated_list0},
@@ -454,38 +454,39 @@ fn value_str(input: &str) -> IResult<&str, RawValue> {
 
 pub fn wine_global_option(input: &str) -> IResult<&str, wine::GlobalOption> {
     let (input, _) = char('#')(input)?;
+    let (input, line) = take_while(|x| !matches!(x, '\n' | '\r'))(input)?;
 
-    let (input, arch) = opt(tag("arch="))(input)?;
-    if arch.is_some() {
-        let (input, arch) = take_while1(|x| !matches!(x, '\n' | '\r'))(input)?;
+    if let Some(arch) = line.strip_prefix("arch=")
+        && !arch.is_empty()
+    {
         return Ok((input, wine::GlobalOption::Arch(arch.to_string())));
     }
 
-    Ok((input, wine::GlobalOption::Other(input.to_string())))
+    Ok((input, wine::GlobalOption::Other(line.to_string())))
 }
 
 pub fn wine_key_option(input: &str) -> IResult<&str, wine::KeyOption> {
     let (input, _) = char('#')(input)?;
+    let (input, line) = take_while(|x| !matches!(x, '\n' | '\r'))(input)?;
 
-    let (input, class) = opt(tag("class=\""))(input)?;
-    if class.is_some() {
-        let (input, class) = take_while1(|x: char| x != '"')(input)?;
-        let (input, _) = char('"')(input)?;
+    if let Some(rest) = line.strip_prefix("class=\"")
+        && let Some(class) = rest.strip_suffix('"')
+    {
         return Ok((input, wine::KeyOption::Class(class.to_string())));
     }
 
-    let (input, time) = opt(tag("time="))(input)?;
-    if time.is_some() {
-        let (input, time) = take_while1(AsChar::is_hex_digit)(input)?;
+    if let Some(time) = line.strip_prefix("time=")
+        && !time.is_empty()
+        && time.chars().all(AsChar::is_hex_digit)
+    {
         return Ok((input, wine::KeyOption::Time(time.to_string())));
     }
 
-    let (input, link) = opt(tag("link"))(input)?;
-    if link.is_some() {
+    if line == "link" {
         return Ok((input, wine::KeyOption::Link));
     }
 
-    Ok((input, wine::KeyOption::Other(input.to_string())))
+    Ok((input, wine::KeyOption::Other(line.to_string())))
 }
 
 #[cfg(test)]
@@ -672,17 +673,60 @@ mod tests {
         );
     }
 
-    #[test_case("#arch=win32", wine::GlobalOption::Arch("win32".to_string()) ; "arch")]
-    #[test_case("#foo", wine::GlobalOption::Other("foo".to_string()) ; "other")]
-    fn valid_wine_global_options(raw: &str, parsed: wine::GlobalOption) {
-        assert_eq!(parsed, wine_global_option(raw).unwrap().1);
+    #[test_case("#arch=win32", "", wine::GlobalOption::Arch("win32".to_string()) ; "arch")]
+    #[test_case("#arch=win32\n[foo]", "\n[foo]", wine::GlobalOption::Arch("win32".to_string()) ; "arch multiline")]
+    #[test_case("#arch=\n[foo]", "\n[foo]", wine::GlobalOption::Other("arch=".to_string()) ; "arch empty")]
+    #[test_case("#foo", "", wine::GlobalOption::Other("foo".to_string()) ; "other")]
+    #[test_case("#foo\n[bar]", "\n[bar]", wine::GlobalOption::Other("foo".to_string()) ; "other multiline lf")]
+    #[test_case("#foo\r\n[bar]", "\r\n[bar]", wine::GlobalOption::Other("foo".to_string()) ; "other multiline crlf")]
+    fn valid_wine_global_options(raw: &str, rest: &str, parsed: wine::GlobalOption) {
+        assert_eq!((rest, parsed), wine_global_option(raw).unwrap());
     }
 
-    #[test_case("#time=1f", wine::KeyOption::Time("1f".to_string()) ; "time")]
-    #[test_case("#class=\"foo\"", wine::KeyOption::Class("foo".to_string()) ; "class")]
-    #[test_case("#link", wine::KeyOption::Link ; "link")]
-    #[test_case("#foo", wine::KeyOption::Other("foo".to_string()) ; "other")]
-    fn valid_wine_key_options(raw: &str, parsed: wine::KeyOption) {
-        assert_eq!(parsed, wine_key_option(raw).unwrap().1);
+    #[test_case("#time=1f", "", wine::KeyOption::Time("1f".to_string()) ; "time")]
+    #[test_case("#time=1f\n\"a\"=\"b\"", "\n\"a\"=\"b\"", wine::KeyOption::Time("1f".to_string()) ; "time multiline")]
+    #[test_case("#time=\n\"a\"=\"b\"", "\n\"a\"=\"b\"", wine::KeyOption::Other("time=".to_string()) ; "time empty")]
+    #[test_case("#time=xyz\n\"a\"=\"b\"", "\n\"a\"=\"b\"", wine::KeyOption::Other("time=xyz".to_string()) ; "time non-hex")]
+    #[test_case("#class=\"foo\"", "", wine::KeyOption::Class("foo".to_string()) ; "class")]
+    #[test_case("#class=\"\"", "", wine::KeyOption::Class("".to_string()) ; "class empty")]
+    #[test_case("#class=\"\"\n\"a\"=\"b\"", "\n\"a\"=\"b\"", wine::KeyOption::Class("".to_string()) ; "class empty multiline")]
+    #[test_case("#class=\"unterminated\n\"a\"=\"b\"", "\n\"a\"=\"b\"", wine::KeyOption::Other("class=\"unterminated".to_string()) ; "class unterminated")]
+    #[test_case("#link", "", wine::KeyOption::Link ; "link")]
+    #[test_case("#link\n\"a\"=\"b\"", "\n\"a\"=\"b\"", wine::KeyOption::Link ; "link multiline")]
+    #[test_case("#linker\n\"a\"=\"b\"", "\n\"a\"=\"b\"", wine::KeyOption::Other("linker".to_string()) ; "link prefix other")]
+    #[test_case("#foo", "", wine::KeyOption::Other("foo".to_string()) ; "other")]
+    #[test_case("#foo\n\"a\"=\"b\"", "\n\"a\"=\"b\"", wine::KeyOption::Other("foo".to_string()) ; "other multiline")]
+    fn valid_wine_key_options(raw: &str, rest: &str, parsed: wine::KeyOption) {
+        assert_eq!((rest, parsed), wine_key_option(raw).unwrap());
+    }
+
+    #[test]
+    fn wine_options_do_not_swallow_following_lines() {
+        let input = "\
+WINE REGISTRY Version 2
+#unknown=global
+
+[Key1]
+#class=\"\"
+#unknown=key
+\"a\"=\"1\"
+
+[Key2]
+\"b\"=\"2\"
+";
+        let (format, elements) = registry(input).unwrap();
+        assert_eq!(Format::Wine2, format);
+        assert_eq!(
+            vec![
+                Element::WineGlobalOption(wine::GlobalOption::Other("unknown=global".to_string())),
+                Element::Key(KeyName::new("Key1"), Key::new()),
+                Element::WineKeyOption(wine::KeyOption::Class("".to_string())),
+                Element::WineKeyOption(wine::KeyOption::Other("unknown=key".to_string())),
+                Element::Value(ValueName::named("a"), RawValue::Sz("1".to_string())),
+                Element::Key(KeyName::new("Key2"), Key::new()),
+                Element::Value(ValueName::named("b"), RawValue::Sz("2".to_string())),
+            ],
+            elements
+        );
     }
 }
