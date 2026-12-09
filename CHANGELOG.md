@@ -39,6 +39,8 @@
   * `Registry::deserialize` now deduplicates Wine `#arch=` global options via `insert_wine_option`.
   * `str(X):` values with non-string types now fall back to `Value::Hex` (UTF-16LE bytes)
     instead of `Value::Delete`.
+  * `Registry::insert` with `KeyKind::Replace` now discards the previous key's values,
+    Wine options, addendum, and casing (matching `Delete` followed by `Add` and `Registry::apply`).
 
 ## v0.4.0 (2025-03-28)
 

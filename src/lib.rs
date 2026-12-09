@@ -89,19 +89,14 @@ impl Registry {
         if let Some(mut stored) = self.keys.remove(&lookup) {
             let (name, key) = match (stored.kind, key.kind) {
                 (_, KeyKind::Delete) => (requested_name, Key::deleted()),
-                (KeyKind::Delete, KeyKind::Add | KeyKind::Replace) => (
+                (_, KeyKind::Replace) | (KeyKind::Delete, KeyKind::Add) => (
                     requested_name,
                     Key {
                         kind: KeyKind::Replace,
                         ..key
                     },
                 ),
-                (KeyKind::Add, KeyKind::Add)
-                | (KeyKind::Add | KeyKind::Replace, KeyKind::Replace)
-                | (KeyKind::Replace, KeyKind::Add) => {
-                    if key.kind == KeyKind::Replace {
-                        stored.kind = KeyKind::Replace;
-                    }
+                (KeyKind::Add | KeyKind::Replace, KeyKind::Add) => {
                     for (value_name, value) in key.values {
                         stored.insert(value_name, value);
                     }
@@ -1818,5 +1813,39 @@ WINE REGISTRY Version 2
         );
 
         assert_eq!(expected, Registry::deserialize(input).unwrap());
+    }
+
+    #[test]
+    fn insert_replace_discards_previous_key_contents() {
+        let mut reg = Registry::new(Format::Wine2).with(
+            r"Software\Foo",
+            Key::new()
+                .with_addendum("111".to_string())
+                .with_wine_option(wine::KeyOption::Link)
+                .with("old", Value::Dword(1)),
+        );
+
+        reg.insert(
+            KeyName::new(r"Software\foo"),
+            Key::replaced().with("new", Value::Dword(2)),
+        );
+
+        // Inserting a Replace key is equivalent to Delete followed by Add:
+        // old values, options, addendum, and key casing are replaced.
+        let expected_after_replace =
+            Registry::new(Format::Wine2).with(r"Software\foo", Key::replaced().with("new", Value::Dword(2)));
+        assert_eq!(expected_after_replace, reg);
+
+        // A subsequent Add still merges into the Replace key and keeps its casing.
+        reg.insert(KeyName::new(r"Software\FOO"), Key::new().with("extra", Value::Dword(3)));
+        assert_eq!(
+            Registry::new(Format::Wine2).with(
+                r"Software\foo",
+                Key::replaced()
+                    .with("new", Value::Dword(2))
+                    .with("extra", Value::Dword(3)),
+            ),
+            reg
+        );
     }
 }
