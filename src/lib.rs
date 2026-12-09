@@ -1391,4 +1391,35 @@ Windows Registry Editor Version 5.00
             base.serialize()
         );
     }
+
+    #[test]
+    fn wine_v2_escape_round_trip() {
+        let original = Registry::new(Format::Wine2).with(
+            "Software\\caféabc\\x1234\\a\tb",
+            Key::new()
+                .with(r"C:\x1234", Value::Sz(r"C:\x1234".to_string()))
+                .with("unicode", Value::Sz("caféabc🌎".to_string()))
+                .with(
+                    "controls",
+                    Value::Sz("\x01\x07\x08\t\n\x0b\x0c\r\x1b\x1f\x7f".to_string()),
+                ),
+        );
+
+        let serialized = original.serialize();
+        assert_eq!(
+            r#"
+WINE REGISTRY Version 2
+
+[Software\\caf\x00e9abc\\x1234\\a\tb]
+"C:\\x1234"="C:\\x1234"
+"controls"="\x0001\a\b\t\n\v\f\r\e\x001f\x007f"
+"unicode"="caf\x00e9abc\xd83c\xdf0e"
+"#
+            .trim_start(),
+            serialized
+        );
+
+        let reparsed = Registry::deserialize(&serialized).unwrap();
+        assert_eq!(original, reparsed);
+    }
 }

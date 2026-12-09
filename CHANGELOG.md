@@ -3,6 +3,11 @@
 * Fixed:
   * Unrecognized Wine global/key options (e.g., `#foo`) and empty `#class=""` directives
     no longer swallow the rest of the file or halt parsing during deserialization.
+  * Wine string/key escaping and unescaping:
+    * Zero-pad `\x` escapes to 4 hex digits on serialize and accept 1–4 hex digits on deserialize.
+    * Decode Wine escapes in a single pass so literal sequences like `\\x1234` are not double-unescaped.
+    * Support Wine C escapes (`\a`, `\b`, `\e`, `\f`, `\t`, `\v`) and control characters (`< 0x20`, `0x7f`)
+      on both serialize and deserialize.
 
 ## v0.4.0 (2025-03-28)
 

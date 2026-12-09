@@ -1,6 +1,9 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fmt::Write,
+};
 
-use crate::{Format, Key, KeyKind, KeyName, Kind, RawValue, ValueName, wine};
+use crate::{Format, Key, KeyKind, KeyName, Kind, RawValue, ValueName, etc, wine};
 
 fn quoted(raw: &str) -> String {
     format!("\"{raw}\"")
@@ -9,38 +12,37 @@ fn quoted(raw: &str) -> String {
 fn escape_key(raw: &str, format: Format) -> String {
     match format {
         Format::Regedit5 | Format::Regedit4 => raw.to_string(),
-        Format::Wine2 => {
-            let escaped = raw.replace('\\', r"\\").replace('[', r"\[").replace(']', r"\]");
-            escape_wine_unicode(&escaped)
-        }
+        Format::Wine2 => escape_wine(raw, false, true),
     }
 }
 
 fn escape_value(raw: &str, format: Format) -> String {
-    let mut escaped = raw.replace('\\', r"\\").replace('"', r#"\""#);
-
-    if format.is_wine() {
-        escaped = escaped.replace('\0', r"\0").replace('\n', r"\n").replace('\r', r"\r");
-        escaped = escape_wine_unicode(&escaped);
+    match format {
+        Format::Regedit5 | Format::Regedit4 => raw.replace('\\', r"\\").replace('"', r#"\""#),
+        Format::Wine2 => escape_wine(raw, true, false),
     }
-
-    escaped
 }
 
-fn escape_wine_unicode(raw: &str) -> String {
-    if raw.is_ascii() {
-        return raw.to_string();
-    }
-
-    let mut ascii = String::new();
+fn escape_wine(raw: &str, escape_quotes: bool, escape_brackets: bool) -> String {
+    let mut out = String::with_capacity(raw.len());
     for point in raw.encode_utf16() {
-        if point < 128 {
-            ascii.push(point as u8 as char);
-        } else {
-            ascii.push_str(&format!("\\x{:x}", point));
+        match u8::try_from(point) {
+            Ok(b'\\') => out.push_str(r"\\"),
+            Ok(b'"') if escape_quotes => out.push_str(r#"\""#),
+            Ok(b'[') if escape_brackets => out.push_str(r"\["),
+            Ok(b']') if escape_brackets => out.push_str(r"\]"),
+            Ok(b @ 0x20..=0x7e) => out.push(b as char),
+            _ => {
+                if let Some(escaped) = etc::wine_escape_char(point) {
+                    out.push('\\');
+                    out.push(escaped);
+                } else {
+                    let _ = write!(out, "\\x{point:04x}");
+                }
+            }
         }
     }
-    ascii
+    out
 }
 
 pub fn format(format: Format) -> &'static str {
@@ -211,6 +213,8 @@ mod tests {
     #[test_case(r#"foo\bar"#, r#"foo\\bar"# ; "regular backslash")]
     #[test_case(r#"foo"bar"#, r#"foo"bar"# ; "quote")]
     #[test_case(r#"fo[o]bar"#, r#"fo\[o\]bar"# ; "bracket")]
+    #[test_case("foo\tbar", r"foo\tbar" ; "tab")]
+    #[test_case("caféabc", r"caf\x00e9abc" ; "zero-padded Unicode")]
     #[test_case("fooあbar", r"foo\x3042bar" ; "Unicode")]
     #[test_case(r"Control Panel\International\🌎🌏🌍", r"Control Panel\\International\\\xd83c\xdf0e\xd83c\xdf0f\xd83c\xdf0d" ; "surrogate pair")]
     fn escaped_keys_wine2(raw: &str, escaped: &str) {
@@ -258,10 +262,19 @@ mod tests {
     #[test_case("", "" ; "empty")]
     #[test_case(r#"foo\bar"#, r#"foo\\bar"# ; "regular backslash")]
     #[test_case(r#"foo"bar"#, r#"foo\"bar"# ; "quote")]
+    #[test_case("foo\x07bar", r"foo\abar" ; "bell")]
+    #[test_case("foo\x08bar", r"foo\bbar" ; "backspace")]
+    #[test_case("foo\tbar", r"foo\tbar" ; "tab")]
     #[test_case("foo\nbar", r"foo\nbar" ; "new line")]
+    #[test_case("foo\x0bbar", r"foo\vbar" ; "vertical tab")]
+    #[test_case("foo\x0cbar", r"foo\fbar" ; "form feed")]
     #[test_case("foo\rbar", r"foo\rbar" ; "carriage return")]
+    #[test_case("foo\x1bbar", r"foo\ebar" ; "escape")]
     #[test_case("foo\0bar", r"foo\0bar" ; "null")]
+    #[test_case("foo\x01\x1f\x7fbar", r"foo\x0001\x001f\x007fbar" ; "other control chars")]
+    #[test_case("caféabc", r"caf\x00e9abc" ; "zero-padded Unicode")]
     #[test_case("fooあbar", r"foo\x3042bar" ; "Unicode")]
+    #[test_case(r"C:\x1234", r"C:\\x1234" ; "literal backslash x")]
     fn escaped_values_wine2(raw: &str, escaped: &str) {
         assert_eq!(escaped.to_string(), escape_value(raw, Format::Wine2));
     }

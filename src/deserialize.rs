@@ -1,6 +1,4 @@
-use crate::{Format, Key, KeyKind, KeyName, Kind, RawValue, ValueName, error, wine};
-use regex::Regex;
-use std::sync::LazyLock;
+use crate::{Format, Key, KeyKind, KeyName, Kind, RawValue, ValueName, error, etc, wine};
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -14,33 +12,96 @@ use nom::{
     sequence::{delimited, terminated, tuple},
 };
 
-pub fn unescape_wine_unicode(raw: &str) -> String {
-    if !raw.contains(r"\x") {
-        return raw.to_string();
+fn flush_surrogate(out: &mut String, pending_high: &mut Option<u16>) {
+    if pending_high.take().is_some() {
+        out.push(char::REPLACEMENT_CHARACTER);
     }
+}
 
-    static UNICODE: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(
-            r#"(?xs)
-            (\\x (?<escape> [0-9a-fA-F]{4}) )
-            | (?<other> . )
-        "#,
-        )
-        .unwrap()
-    });
-
-    let mut points = vec![];
-    for capture in UNICODE.captures_iter(raw) {
-        if let Some(raw_code) = capture.name("escape") {
-            let Ok(code) = u16::from_str_radix(raw_code.as_str(), 16) else {
-                continue;
-            };
-            points.push(code);
-        } else if let Some(other) = capture.name("other") {
-            points.extend(other.as_str().encode_utf16());
+fn push_utf16_unit(out: &mut String, pending_high: &mut Option<u16>, unit: u16) {
+    match unit {
+        0xD800..=0xDBFF => {
+            flush_surrogate(out, pending_high);
+            *pending_high = Some(unit);
+        }
+        0xDC00..=0xDFFF => {
+            if let Some(high) = pending_high.take() {
+                let combined = 0x10000 + (((high as u32 - 0xD800) << 10) | (unit as u32 - 0xDC00));
+                out.push(char::from_u32(combined).unwrap_or(char::REPLACEMENT_CHARACTER));
+            } else {
+                out.push(char::REPLACEMENT_CHARACTER);
+            }
+        }
+        _ => {
+            flush_surrogate(out, pending_high);
+            out.push(char::from_u32(unit as u32).unwrap_or(char::REPLACEMENT_CHARACTER));
         }
     }
-    String::from_utf16_lossy(&points)
+}
+
+fn unescape_wine(input: &str, stop_at_quote: bool) -> IResult<&str, String> {
+    let mut out = String::new();
+    let mut pending_high: Option<u16> = None;
+    let mut chars = input.char_indices().peekable();
+
+    while let Some((idx, ch)) = chars.next() {
+        if stop_at_quote && ch == '"' {
+            flush_surrogate(&mut out, &mut pending_high);
+            return Ok((&input[idx..], out));
+        }
+
+        if ch != '\\' {
+            flush_surrogate(&mut out, &mut pending_high);
+            out.push(ch);
+            continue;
+        }
+
+        let Some((_, escaped)) = chars.next() else {
+            return Err(nom::Err::Error(nom::error::Error::new(
+                &input[idx..],
+                nom::error::ErrorKind::EscapedTransform,
+            )));
+        };
+
+        match escaped {
+            'x' => {
+                let mut code: u16 = 0;
+                let mut digits = 0;
+                while digits < 4 {
+                    if let Some(&(_, hex_ch)) = chars.peek()
+                        && let Some(val) = hex_ch.to_digit(16)
+                    {
+                        chars.next();
+                        code = (code << 4) | (val as u16);
+                        digits += 1;
+                    } else {
+                        break;
+                    }
+                }
+                if digits == 0 {
+                    return Err(nom::Err::Error(nom::error::Error::new(
+                        &input[idx..],
+                        nom::error::ErrorKind::HexDigit,
+                    )));
+                }
+                push_utf16_unit(&mut out, &mut pending_high, code);
+            }
+            other => {
+                flush_surrogate(&mut out, &mut pending_high);
+                out.push(etc::wine_unescape_char(other).unwrap_or(other));
+            }
+        }
+    }
+
+    if stop_at_quote {
+        return Err(nom::Err::Error(nom::error::Error::new(
+            input,
+            nom::error::ErrorKind::Tag,
+        )));
+    }
+
+    flush_surrogate(&mut out, &mut pending_high);
+    Ok(("", out))
 }
 
 pub fn registry(raw: &str) -> Result<(Format, Vec<Element>), error::Deserialize> {
@@ -194,17 +255,8 @@ pub fn key(input: &str, format: Format) -> IResult<&str, Option<(KeyName, Key)>>
     };
 
     let name = if format.is_wine() {
-        let (_input, name) = escaped_transform(
-            none_of("\\"),
-            '\\',
-            alt((
-                value("\\", tag("\\")),
-                value("[", tag("[")),
-                value("]", tag("]")),
-                value("\\x", tag("x")),
-            )),
-        )(name)?;
-        unescape_wine_unicode(&name)
+        let (_input, name) = unescape_wine(name, false)?;
+        name
     } else {
         name.to_string()
     };
@@ -273,56 +325,23 @@ fn specific_value_name(input: &str) -> IResult<&str, ValueName> {
 }
 
 fn specific_value_name_wine(input: &str) -> IResult<&str, ValueName> {
-    let (input, read) = delimited(
-        char('"'),
-        escaped_transform(
-            none_of("\\\""),
-            '\\',
-            alt((
-                value("\\", tag("\\")),
-                value("\"", tag("\"")),
-                value("\n", tag("n")),
-                value("\r", tag("r")),
-                value("\0", tag("0")),
-                value("\\x", tag("x")),
-            )),
-        ),
-        char('"'),
-    )(input)?;
+    let (input, read) = delimited(char('"'), |i| unescape_wine(i, true), char('"'))(input)?;
+    if read.is_empty() {
+        return Err(nom::Err::Error(nom::error::Error::new(
+            input,
+            nom::error::ErrorKind::NonEmpty,
+        )));
+    }
 
-    Ok((input, ValueName::Named(unescape_wine_unicode(&read))))
+    Ok((input, ValueName::Named(read)))
 }
 
 pub fn value_data(input: &str, format: Format) -> IResult<&str, RawValue> {
-    let (input, value) = if format.is_wine() {
+    if format.is_wine() {
         alt((value_delete, value_dword, value_sz_wine, value_hex, value_str))(input)
     } else {
         alt((value_delete, value_dword, value_sz, value_hex))(input)
-    }?;
-
-    let value = match value {
-        RawValue::Delete => RawValue::Delete,
-        RawValue::Dword(data) => RawValue::Dword(data),
-        RawValue::Sz(data) => {
-            let data = if format.is_wine() {
-                unescape_wine_unicode(&data)
-            } else {
-                data
-            };
-            RawValue::Sz(data)
-        }
-        RawValue::Hex { kind, bytes } => RawValue::Hex { kind, bytes },
-        RawValue::Str { kind, data } => {
-            let data = if format.is_wine() {
-                unescape_wine_unicode(&data)
-            } else {
-                data
-            };
-            RawValue::Str { kind, data }
-        }
-    };
-
-    Ok((input, value))
+    }
 }
 
 fn value_delete(input: &str) -> IResult<&str, RawValue> {
@@ -357,24 +376,9 @@ fn value_sz(input: &str) -> IResult<&str, RawValue> {
 }
 
 fn value_sz_wine(input: &str) -> IResult<&str, RawValue> {
-    let (input, read) = delimited(
-        char('"'),
-        opt(escaped_transform(
-            none_of("\\\""),
-            '\\',
-            alt((
-                value("\\", tag("\\")),
-                value("\"", tag("\"")),
-                value("\n", tag("n")),
-                value("\r", tag("r")),
-                value("\0", tag("0")),
-                value("\\x", tag("x")),
-            )),
-        )),
-        char('"'),
-    )(input)?;
+    let (input, read) = delimited(char('"'), |i| unescape_wine(i, true), char('"'))(input)?;
 
-    Ok((input, RawValue::Sz(read.unwrap_or_default())))
+    Ok((input, RawValue::Sz(read)))
 }
 
 fn value_hex(input: &str) -> IResult<&str, RawValue> {
@@ -426,30 +430,9 @@ fn value_str(input: &str) -> IResult<&str, RawValue> {
     let (input, _) = char(':')(input)?;
     let (input, _) = space0(input)?;
 
-    let (input, data) = delimited(
-        char('"'),
-        opt(escaped_transform(
-            none_of("\\\""),
-            '\\',
-            alt((
-                value("\\", tag("\\")),
-                value("\"", tag("\"")),
-                value("\n", tag("n")),
-                value("\r", tag("r")),
-                value("\0", tag("0")),
-                value("\\x", tag("x")),
-            )),
-        )),
-        char('"'),
-    )(input)?;
+    let (input, data) = delimited(char('"'), |i| unescape_wine(i, true), char('"'))(input)?;
 
-    Ok((
-        input,
-        RawValue::Str {
-            kind,
-            data: data.unwrap_or_default(),
-        },
-    ))
+    Ok((input, RawValue::Str { kind, data }))
 }
 
 pub fn wine_global_option(input: &str) -> IResult<&str, wine::GlobalOption> {
@@ -585,6 +568,10 @@ mod tests {
     #[test_case(r#"foo\bar"#, r#"[foo\\bar]"# ; "regular backslash")]
     #[test_case(r#"foo"bar"#, r#"[foo"bar]"# ; "quote")]
     #[test_case(r#"fo[o]bar"#, r#"[fo\[o\]bar]"# ; "bracket")]
+    #[test_case("foo\tbar", r"[foo\tbar]" ; "tab")]
+    #[test_case("caféabc", r"[caf\x00e9abc]" ; "zero-padded Unicode")]
+    #[test_case("caféxyz", r"[caf\xe9xyz]" ; "short hex escape")]
+    #[test_case(r"Software\x1234", r"[Software\\x1234]" ; "literal backslash x")]
     #[test_case("fooあbar", r"[foo\x3042bar]" ; "Unicode")]
     #[test_case(r"Control Panel\International\🌎🌏🌍", r"[Control Panel\\International\\\xd83c\xdf0e\xd83c\xdf0f\xd83c\xdf0d]" ; "surrogate pair")]
     fn escaped_keys_wine(unescaped: &str, raw: &str) {
@@ -660,17 +647,54 @@ mod tests {
     #[test_case(r"", r#""""# ; "empty")]
     #[test_case(r#"foo\bar"#, r#""foo\\bar""# ; "regular backslash")]
     #[test_case(r#"foo"bar"#, r#""foo\"bar""# ; "quote")]
+    #[test_case("foo\x07bar", r#""foo\abar""# ; "bell")]
+    #[test_case("foo\x08bar", r#""foo\bbar""# ; "backspace")]
+    #[test_case("foo\tbar", r#""foo\tbar""# ; "tab")]
     #[test_case("foo\nbar", r#""foo\nbar""# ; "new line")]
     #[test_case(r"foo\nx", r#""foo\\nx""# ; "backslash not new line")]
+    #[test_case("foo\x0bbar", r#""foo\vbar""# ; "vertical tab")]
+    #[test_case("foo\x0cbar", r#""foo\fbar""# ; "form feed")]
     #[test_case("foo\rbar", r#""foo\rbar""# ; "carriage return")]
     #[test_case(r"foo\rx", r#""foo\\rx""# ; "backslash not carriage return")]
+    #[test_case("foo\x1bbar", r#""foo\ebar""# ; "escape")]
     #[test_case("foo\0bar", r#""foo\0bar""# ; "null")]
+    #[test_case("foo\txyz", r#""foo\x9xyz""# ; "1-digit hex escape")]
+    #[test_case("caféxyz", r#""caf\xe9xyz""# ; "2-digit hex escape")]
+    #[test_case("caféxyz", r#""caf\x0e9xyz""# ; "3-digit hex escape")]
+    #[test_case("caféabc", r#""caf\x00e9abc""# ; "4-digit hex escape")]
+    #[test_case("ሴ5", r#""\x12345""# ; "4-digit max hex escape")]
+    #[test_case("foo\x01\x1f\x7fbar", r#""foo\x0001\x001f\x007fbar""# ; "other control chars")]
     #[test_case("fooあbar", r#""foo\x3042bar""# ; "Unicode")]
+    #[test_case("🌎", r#""\xd83c\xdf0e""# ; "surrogate pair")]
+    #[test_case("\u{fffd}a", r#""\xd83ca""# ; "unpaired high surrogate")]
+    #[test_case("\u{fffd}", r#""\xdf0e""# ; "unpaired low surrogate")]
+    #[test_case(r"C:\x1234", r#""C:\\x1234""# ; "literal backslash x")]
+    #[test_case(r"C:\ሴ", r#""C:\\\x1234""# ; "literal backslash followed by hex escape")]
     fn escaped_value_data_wine(unescaped: &str, raw: &str) {
         assert_eq!(
             RawValue::Sz(unescaped.to_string()),
             value_data(raw, Format::Wine2).unwrap().1
         );
+    }
+
+    #[test]
+    fn escaped_wine_value_name_and_str_no_double_unescape() {
+        assert_eq!(
+            ValueName::Named(r"C:\x1234".to_string()),
+            value_name(r#""C:\\x1234""#, Format::Wine2).unwrap().1
+        );
+        assert_eq!(
+            ValueName::Named("foo\tbar".to_string()),
+            value_name(r#""foo\tbar""#, Format::Wine2).unwrap().1
+        );
+        assert_eq!(
+            RawValue::Str {
+                kind: Kind::ExpandSz,
+                data: r"C:\x1234\t".replace(r"\t", "\t"),
+            },
+            value_data(r#"str(2):"C:\\x1234\t""#, Format::Wine2).unwrap().1
+        );
+        assert!(value_data(r#""\xz""#, Format::Wine2).is_err());
     }
 
     #[test_case("#arch=win32", "", wine::GlobalOption::Arch("win32".to_string()) ; "arch")]

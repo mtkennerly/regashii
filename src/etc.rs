@@ -8,6 +8,30 @@ const BOM_LE: &str = "\u{feff}";
 const BOM_BE: &str = "\u{ffef}";
 pub const SZ_INVALID_CHARS: &[char] = &['\n', '\r'];
 
+pub const WINE_ESCAPES: &[(char, char)] = &[
+    ('\0', '0'),
+    ('\x07', 'a'),
+    ('\x08', 'b'),
+    ('\t', 't'),
+    ('\n', 'n'),
+    ('\x0b', 'v'),
+    ('\x0c', 'f'),
+    ('\r', 'r'),
+    ('\x1b', 'e'),
+];
+
+pub fn wine_escape_char(point: u16) -> Option<char> {
+    WINE_ESCAPES
+        .iter()
+        .find_map(|&(raw, escaped)| (raw as u16 == point).then_some(escaped))
+}
+
+pub fn wine_unescape_char(escaped: char) -> Option<char> {
+    WINE_ESCAPES
+        .iter()
+        .find_map(|&(raw, esc)| (esc == escaped).then_some(raw))
+}
+
 pub fn utf16_bytes_to_str(bytes: Vec<u8>) -> Option<String> {
     let ws = WString::<LittleEndian>::from_utf16(bytes).ok()?;
     Some(ws.to_utf8().trim_end_matches('\0').to_string())
