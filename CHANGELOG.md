@@ -27,6 +27,8 @@
     preserving other options) instead of overwriting the entire option set or keeping duplicates.
   * Wine key headers now terminate at the first unescaped `]` (matching Wine's parser)
     so trailing comments containing `]` do not get absorbed into the key name.
+  * Empty-quoted value names (`""=...`) now parse as `ValueName::Default` in both
+    Regedit and Wine formats.
 
 ## v0.4.0 (2025-03-28)
 

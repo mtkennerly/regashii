@@ -308,27 +308,30 @@ fn default_value_name(input: &str) -> IResult<&str, ValueName> {
 fn specific_value_name(input: &str) -> IResult<&str, ValueName> {
     let (input, read) = delimited(
         char('"'),
-        escaped_transform(
+        opt(escaped_transform(
             none_of("\\\""),
             '\\',
             alt((value("\\", tag("\\")), value("\"", tag("\"")))),
-        ),
+        )),
         char('"'),
     )(input)?;
 
-    Ok((input, ValueName::Named(read.to_string())))
+    let name = read.unwrap_or_default();
+    if name.is_empty() {
+        Ok((input, ValueName::Default))
+    } else {
+        Ok((input, ValueName::Named(name)))
+    }
 }
 
 fn specific_value_name_wine(input: &str) -> IResult<&str, ValueName> {
     let (input, read) = delimited(char('"'), |i| unescape_wine(i, '"'), char('"'))(input)?;
-    if read.is_empty() {
-        return Err(nom::Err::Error(nom::error::Error::new(
-            input,
-            nom::error::ErrorKind::NonEmpty,
-        )));
-    }
 
-    Ok((input, ValueName::Named(read)))
+    if read.is_empty() {
+        Ok((input, ValueName::Default))
+    } else {
+        Ok((input, ValueName::Named(read)))
+    }
 }
 
 pub fn value_data(input: &str, format: Format) -> IResult<&str, RawValue> {
@@ -613,11 +616,13 @@ mod tests {
 
     #[test_case("@", ValueName::Default ; "default")]
     #[test_case("  @ ", ValueName::Default ; "default whitespace")]
+    #[test_case("\"\"", ValueName::Default ; "empty quoted default")]
     #[test_case("\"foo\"", ValueName::Named("foo".to_string()) ; "sz simple")]
     #[test_case("\"eq=s\"", ValueName::Named("eq=s".to_string()) ; "sz inner equal signs")]
     #[test_case(r#""sp\\ec\"ial""#, ValueName::Named(r#"sp\ec"ial"#.to_string()) ; "sz escaped characters")]
     fn valid_value_names(raw: &str, parsed: ValueName) {
         assert_eq!(parsed, value_name(raw, Format::Regedit5).unwrap().1);
+        assert_eq!(parsed, value_name(raw, Format::Wine2).unwrap().1);
     }
 
     #[test_case("\"\"", RawValue::Sz("".to_string()) ; "sz empty")]
