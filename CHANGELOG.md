@@ -1,4 +1,4 @@
-## Unreleased
+## v0.5.0 (2026-12-09)
 
 * Added:
   * `Registry::get` and `Key::get` for case-insensitive lookups.
