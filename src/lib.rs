@@ -672,8 +672,11 @@ impl Value {
                         Self::Dword(x)
                     }
                     Kind::DwordBigEndian => {
+                        if bytes.len() != 4 {
+                            return fallback;
+                        }
                         let x = u32::from_be_bytes(fallback!(bytes[0..4].try_into().ok()));
-                        Self::Dword(x)
+                        Self::DwordBigEndian(x)
                     }
                     Kind::MultiSz => {
                         let flat = match format {
@@ -1572,6 +1575,52 @@ Windows Registry Editor Version 5.00
                 Key::new().with("New", Value::Dword(2)),
             ),
             base
+        );
+    }
+
+    #[test]
+    fn dword_big_endian() {
+        let input = "\
+Windows Registry Editor Version 5.00
+
+[HKEY_CURRENT_USER\\Software\\regashii]
+\"valid\"=hex(5):00,00,00,01
+\"short\"=hex(5):01
+\"long\"=hex(5):00,00,00,01,02
+";
+        let expected = Registry::new(Format::Regedit5).with(
+            r"HKEY_CURRENT_USER\Software\regashii",
+            Key::new()
+                .with("valid", Value::DwordBigEndian(1))
+                .with(
+                    "short",
+                    Value::Hex {
+                        kind: Kind::DwordBigEndian,
+                        bytes: vec![0x01],
+                    },
+                )
+                .with(
+                    "long",
+                    Value::Hex {
+                        kind: Kind::DwordBigEndian,
+                        bytes: vec![0x00, 0x00, 0x00, 0x01, 0x02],
+                    },
+                ),
+        );
+
+        let deserialized = Registry::deserialize(input).unwrap();
+        assert_eq!(expected, deserialized);
+        assert_eq!(
+            r#"
+Windows Registry Editor Version 5.00
+
+[HKEY_CURRENT_USER\Software\regashii]
+"long"=hex(5):00,00,00,01,02
+"short"=hex(5):01
+"valid"=hex(5):00,00,00,01
+"#
+            .trim_start(),
+            deserialized.serialize()
         );
     }
 }

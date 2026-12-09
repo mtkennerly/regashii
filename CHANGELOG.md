@@ -17,6 +17,9 @@
     when the removed name contains uppercase characters.
   * `Registry::insert` now merges values case-insensitively across repeated key sections
     and preserves an existing addendum when the later section omits one.
+  * `hex(5):` (`Kind::DwordBigEndian`) values now deserialize as `Value::DwordBigEndian`
+    instead of `Value::Dword` and fall back to `Value::Hex` instead of panicking or truncating
+    when the byte length is not 4.
 
 ## v0.4.0 (2025-03-28)
 
