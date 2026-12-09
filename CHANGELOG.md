@@ -37,6 +37,8 @@
   * Header-only registry files without a trailing newline now deserialize instead of returning `UnknownFormat`.
   * `dword:` values with 1–7 hex digits (unpadded) are now accepted during deserialization.
   * `Registry::deserialize` now deduplicates Wine `#arch=` global options via `insert_wine_option`.
+  * `str(X):` values with non-string types now fall back to `Value::Hex` (UTF-16LE bytes)
+    instead of `Value::Delete`.
 
 ## v0.4.0 (2025-03-28)
 

@@ -657,19 +657,20 @@ impl Value {
         match value {
             RawValue::Delete => Self::Delete,
             RawValue::Sz(x) => Self::Sz(x),
-            RawValue::Str { kind, data } => {
-                match kind {
-                    Kind::Sz => Self::Sz(data),
-                    Kind::ExpandSz => Self::ExpandSz(data),
-                    Kind::MultiSz => Self::MultiSz(
-                        data.split('\0')
-                            .filter(|x| !x.is_empty())
-                            .map(|x| x.to_string())
-                            .collect(),
-                    ),
-                    _ => Self::Delete, // Invalid
-                }
-            }
+            RawValue::Str { kind, data } => match kind {
+                Kind::Sz => Self::Sz(data),
+                Kind::ExpandSz => Self::ExpandSz(data),
+                Kind::MultiSz => Self::MultiSz(
+                    data.split('\0')
+                        .filter(|x| !x.is_empty())
+                        .map(|x| x.to_string())
+                        .collect(),
+                ),
+                _ => Self::Hex {
+                    kind,
+                    bytes: etc::str_to_utf16_bytes(&data),
+                },
+            },
             RawValue::Dword(x) => Self::Dword(x),
             RawValue::Hex { kind, bytes } => {
                 let fallback = Self::Hex {
@@ -1784,6 +1785,37 @@ WINE REGISTRY Version 2
 #arch=win64
 ";
         let expected = Registry::new(Format::Wine2).with_wine_option(wine::GlobalOption::Arch("win64".to_string()));
+
+        assert_eq!(expected, Registry::deserialize(input).unwrap());
+    }
+
+    #[test]
+    fn wine_v2_non_string_str_kind() {
+        let input = "\
+WINE REGISTRY Version 2
+
+[Software\\\\regashii]
+\"link\"=str(6):\"foo\"
+\"none\"=str(0):\"a\"
+";
+        let expected = Registry::new(Format::Wine2).with(
+            r"Software\regashii",
+            Key::new()
+                .with(
+                    "link",
+                    Value::Hex {
+                        kind: Kind::Link,
+                        bytes: vec![0x66, 0x00, 0x6f, 0x00, 0x6f, 0x00, 0x00, 0x00],
+                    },
+                )
+                .with(
+                    "none",
+                    Value::Hex {
+                        kind: Kind::None,
+                        bytes: vec![0x61, 0x00, 0x00, 0x00],
+                    },
+                ),
+        );
 
         assert_eq!(expected, Registry::deserialize(input).unwrap());
     }
