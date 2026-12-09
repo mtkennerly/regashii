@@ -199,7 +199,7 @@ pub fn element(input: &str, format: Format, found_key: bool) -> IResult<&str, El
 
 pub fn format(input: &str) -> IResult<&str, RawFormat> {
     let input = input.strip_prefix('\u{feff}').unwrap_or(input);
-    let tail = || alt((tag(" "), tag("\t"), tag("\n"), tag("\r"), tag(";")));
+    let tail = || alt((tag(" "), tag("\t"), tag("\n"), tag("\r"), tag(";"), eof));
 
     for (raw_format, format) in [
         (Format::REGEDIT_4, Format::Regedit4),
@@ -487,14 +487,18 @@ mod tests {
 
     #[test_case("Windows Registry Editor Version 5.00; blah", Format::Regedit5 ; "comment after format")]
     #[test_case("\u{feff}Windows Registry Editor Version 5.00\n", Format::Regedit5 ; "leading bom")]
+    #[test_case("Windows Registry Editor Version 5.00", Format::Regedit5 ; "regedit5 eof")]
+    #[test_case("REGEDIT4", Format::Regedit4 ; "regedit4 eof")]
+    #[test_case("WINE REGISTRY Version 2", Format::Wine2 ; "wine2 eof")]
     fn format_normalization(input: &str, output: Format) {
         assert_eq!(output, registry(input).unwrap().0)
     }
 
-    #[test]
-    fn invalid_format() {
-        match registry("foo").unwrap_err() {
-            error::Deserialize::UnknownFormat(format) if format == "foo" => {}
+    #[test_case("foo" ; "unknown")]
+    #[test_case("REGEDIT40" ; "prefix without delimiter")]
+    fn invalid_format(input: &str) {
+        match registry(input).unwrap_err() {
+            error::Deserialize::UnknownFormat(format) if format == input => {}
             _ => panic!(),
         }
     }
