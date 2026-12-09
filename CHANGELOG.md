@@ -12,6 +12,7 @@
     instead of ASCII/UTF-8.
   * `Format::Wine2` `MultiSz` (`str(7):`) values now filter empty entries on deserialize
     and include the trailing `\0` terminator on serialize for non-empty lists.
+  * Hex values now allow a `\` line continuation immediately after `hex:` or `hex(X):`.
 
 ## v0.4.0 (2025-03-28)
 

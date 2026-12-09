@@ -6,7 +6,7 @@ use nom::{
     AsChar, IResult,
     branch::alt,
     bytes::complete::{escaped_transform, tag, take_till, take_till1, take_while, take_while_m_n},
-    character::complete::{char, hex_digit1, line_ending, none_of, space0, space1},
+    character::complete::{char, hex_digit1, line_ending, none_of, space0},
     combinator::{eof, opt, value},
     multi::{fold_many0, many1, separated_list0},
     sequence::{delimited, terminated, tuple},
@@ -381,6 +381,16 @@ fn value_sz_wine(input: &str) -> IResult<&str, RawValue> {
     Ok((input, RawValue::Sz(read)))
 }
 
+fn hex_line_continuation(input: &str) -> IResult<&str, ()> {
+    let (input, _) = tuple((
+        char('\\'),
+        take_while(|x| !matches!(x, '\n' | '\r')),
+        many1(line_ending),
+        space0,
+    ))(input)?;
+    Ok((input, ()))
+}
+
 fn value_hex(input: &str) -> IResult<&str, RawValue> {
     let (input, _) = tag("hex")(input)?;
 
@@ -392,21 +402,10 @@ fn value_hex(input: &str) -> IResult<&str, RawValue> {
 
     let (input, _) = char(':')(input)?;
     let (input, _) = space0(input)?;
+    let (input, _) = opt(hex_line_continuation)(input)?;
 
     let (input, bytes) = separated_list0(
-        tuple((
-            space0,
-            char(','),
-            space0,
-            opt(tuple((
-                char('\\'),
-                space0,
-                take_while(|x| !matches!(x, '\n' | '\r')),
-                space0,
-                many1(line_ending),
-                space1,
-            ))),
-        )),
+        tuple((space0, char(','), space0, opt(hex_line_continuation))),
         take_while_m_n(2, 2, |x: char| x.is_ascii_hexdigit()),
     )(input)?;
 
@@ -505,6 +504,15 @@ mod tests {
     #[test_case("\"foo\"=hex:00,\\\n  01,\\\n  02", vec![
         Element::Value(ValueName::named("foo"), RawValue::Hex { kind: Kind::Binary, bytes: vec![0, 1, 2] }),
     ] ; "concatenated lines")]
+    #[test_case("\"foo\"=hex:\\\n  01,02", vec![
+        Element::Value(ValueName::named("foo"), RawValue::Hex { kind: Kind::Binary, bytes: vec![1, 2] }),
+    ] ; "concatenated line immediately after hex colon")]
+    #[test_case("\"very_long_name\"=hex(3):\\ ; blah\n  01,\\\n  02", vec![
+        Element::Value(ValueName::named("very_long_name"), RawValue::Hex { kind: Kind::Binary, bytes: vec![1, 2] }),
+    ] ; "concatenated line immediately after typed hex colon with comment")]
+    #[test_case("\"foo\"=hex:\\\n01,02", vec![
+        Element::Value(ValueName::named("foo"), RawValue::Hex { kind: Kind::Binary, bytes: vec![1, 2] }),
+    ] ; "concatenated line without indentation")]
     #[test_case("\"foo\"=hex:00,\\ ; blah\n  01; blah", vec![
         Element::Value(ValueName::named("foo"), RawValue::Hex { kind: Kind::Binary, bytes: vec![0, 1] }),
     ] ; "concatenated line with comment")]
