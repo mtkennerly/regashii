@@ -208,7 +208,7 @@ impl Registry {
             let wine_options = serialize::wine_global_options(&self.wine_options);
             if !wine_options.is_empty() {
                 parts.push("\n".to_string());
-                parts.extend(wine_options);
+                parts.push(wine_options.join("\n"));
             }
         }
 
@@ -1622,5 +1622,27 @@ Windows Registry Editor Version 5.00
             .trim_start(),
             deserialized.serialize()
         );
+    }
+
+    #[test]
+    fn wine_v2_multiple_global_options() {
+        let registry = Registry::new(Format::Wine2)
+            .with_wine_option(wine::GlobalOption::Arch("win64".to_string()))
+            .with_wine_option(wine::GlobalOption::Other("foo=bar".to_string()))
+            .with(r"Software\regashii", Key::new());
+
+        let serialized = registry.serialize();
+        assert_eq!(
+            r#"
+WINE REGISTRY Version 2
+#arch=win64
+#foo=bar
+
+[Software\\regashii]
+"#
+            .trim_start(),
+            serialized
+        );
+        assert_eq!(registry, Registry::deserialize(&serialized).unwrap());
     }
 }

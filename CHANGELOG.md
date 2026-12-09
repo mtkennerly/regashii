@@ -20,6 +20,8 @@
   * `hex(5):` (`Kind::DwordBigEndian`) values now deserialize as `Value::DwordBigEndian`
     instead of `Value::Dword` and fall back to `Value::Hex` instead of panicking or truncating
     when the byte length is not 4.
+  * Multiple Wine global options now serialize on separate lines instead of being concatenated
+    onto a single line.
 
 ## v0.4.0 (2025-03-28)
 
