@@ -179,18 +179,19 @@ pub fn element(input: &str, format: Format, found_key: bool) -> IResult<&str, El
     };
     let comment = |x| comment(x).map(|(input, _)| (input, Element::Comment));
     let blank = |x| blank(x).map(|(input, _)| (input, Element::Blank));
+    let unrecognized = |x| unrecognized_line(x).map(|(input, _)| (input, Element::Blank));
 
     let (input, element) = if format.is_wine() {
         if found_key {
             let wine_key_option = |x| wine_key_option(x).map(|(input, output)| (input, Element::WineKeyOption(output)));
-            alt((named_value, key, wine_key_option, comment, blank))(input)?
+            alt((named_value, key, wine_key_option, comment, blank, unrecognized))(input)?
         } else {
             let wine_global_option =
                 |x| wine_global_option(x).map(|(input, output)| (input, Element::WineGlobalOption(output)));
-            alt((named_value, key, wine_global_option, comment, blank))(input)?
+            alt((named_value, key, wine_global_option, comment, blank, unrecognized))(input)?
         }
     } else {
-        alt((named_value, key, comment, blank))(input)?
+        alt((named_value, key, comment, blank, unrecognized))(input)?
     };
 
     Ok((input, element))
@@ -225,6 +226,13 @@ pub fn blank(input: &str) -> IResult<&str, &str> {
     let (input, blank) = take_till1(|x| matches!(x, '[' | '@' | '"' | '#' | ';'))(input)?;
 
     Ok((input, blank))
+}
+
+fn unrecognized_line(input: &str) -> IResult<&str, &str> {
+    let (input, line) = take_till1(|x| matches!(x, '\n' | '\r'))(input)?;
+    let (input, _) = opt(line_ending)(input)?;
+
+    Ok((input, line))
 }
 
 pub fn key(input: &str, format: Format) -> IResult<&str, Option<(KeyName, Key)>> {
@@ -531,6 +539,17 @@ mod tests {
         Element::Key(KeyName::new("foo\"bar"), Key::new()),
         Element::Value(ValueName::named("baz;"), RawValue::Hex { kind: Kind::Binary, bytes: vec![0] }),
     ] ; "quote in key name")]
+    #[test_case("#hash-line\n[foo]\n\"a\"=\"1\"", vec![
+        Element::Key(KeyName::new("foo"), Key::new()),
+        Element::Value(ValueName::named("a"), RawValue::Sz("1".to_string())),
+    ] ; "hash line in non-wine format")]
+    #[test_case("\"x\"=dword:00000000\n\"bad\"=unknown:1\n@=unknown:2\n\"bad\"\"=dword:00000001\n\"z\"=dword:00000002", vec![
+        Element::Value(ValueName::named("x"), RawValue::Dword(0)),
+        Element::Value(ValueName::named("z"), RawValue::Dword(2)),
+    ] ; "unparsable value lines do not truncate file")]
+    #[test_case("\"x\"=dword:00000000\n\"bad\"=unknown:1", vec![
+        Element::Value(ValueName::named("x"), RawValue::Dword(0)),
+    ] ; "unparsable value line at eof")]
     fn element_normalization(input: &str, output: Vec<Element>) {
         assert_eq!(
             output,

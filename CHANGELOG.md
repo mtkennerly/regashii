@@ -31,6 +31,8 @@
     so trailing comments containing `]` do not get absorbed into the key name.
   * Empty-quoted value names (`""=...`) now parse as `ValueName::Default` in both
     Regedit and Wine formats.
+  * Unparsable lines (such as malformed value lines starting with `"` or `@`, or `#` lines
+    in non-Wine formats) are now skipped instead of silently truncating the rest of the file.
 
 ## v0.4.0 (2025-03-28)
 
