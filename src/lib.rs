@@ -76,7 +76,7 @@ impl Registry {
     pub fn insert(&mut self, requested_name: KeyName, key: Key) {
         let lookup = self.key_name(&requested_name);
 
-        if let Some(stored) = self.keys.remove(&lookup) {
+        if let Some(mut stored) = self.keys.remove(&lookup) {
             let (name, key) = match (stored.kind, key.kind) {
                 (_, KeyKind::Delete) => (requested_name, Key::deleted()),
                 (KeyKind::Delete, KeyKind::Add | KeyKind::Replace) => (
@@ -86,35 +86,21 @@ impl Registry {
                         ..key
                     },
                 ),
-                (KeyKind::Add, KeyKind::Add) => {
-                    let values: BTreeMap<_, _> = stored.values.into_iter().chain(key.values).collect();
-                    let wine_options = stored.wine_options.into_iter().chain(key.wine_options).collect();
+                (KeyKind::Add, KeyKind::Add)
+                | (KeyKind::Add | KeyKind::Replace, KeyKind::Replace)
+                | (KeyKind::Replace, KeyKind::Add) => {
+                    if key.kind == KeyKind::Replace {
+                        stored.kind = KeyKind::Replace;
+                    }
+                    for (value_name, value) in key.values {
+                        stored.insert(value_name, value);
+                    }
+                    stored.wine_options.extend(key.wine_options);
+                    if key.addendum.is_some() {
+                        stored.addendum = key.addendum;
+                    }
 
-                    (
-                        lookup,
-                        Key {
-                            kind: KeyKind::Add,
-                            value_names: Key::build_name_map(values.keys()),
-                            values,
-                            wine_options,
-                            addendum: key.addendum,
-                        },
-                    )
-                }
-                (KeyKind::Add | KeyKind::Replace, KeyKind::Replace) | (KeyKind::Replace, KeyKind::Add) => {
-                    let values: BTreeMap<_, _> = stored.values.into_iter().chain(key.values).collect();
-                    let wine_options = stored.wine_options.into_iter().chain(key.wine_options).collect();
-
-                    (
-                        lookup,
-                        Key {
-                            kind: KeyKind::Replace,
-                            value_names: Key::build_name_map(values.keys()),
-                            values,
-                            wine_options,
-                            addendum: key.addendum,
-                        },
-                    )
+                    (lookup, stored)
                 }
             };
 
@@ -129,7 +115,7 @@ impl Registry {
         let lookup = self.key_name(requested_name);
 
         self.keys.remove(&lookup);
-        self.key_names.remove(&lookup);
+        self.key_names.remove(&lookup.to_lowercase());
     }
 
     /// Add a Wine option.
@@ -490,7 +476,7 @@ impl Key {
         let lookup = self.value_name(requested_name);
 
         self.values.remove(&lookup);
-        self.value_names.remove(&lookup);
+        self.value_names.remove(&lookup.to_lowercase());
     }
 
     /// Add an addendum after the key name.
@@ -525,10 +511,6 @@ impl Key {
     fn insert_value(&mut self, name: ValueName, key: Value) {
         self.value_names.insert(name.to_lowercase(), name.clone());
         self.values.insert(name, key);
-    }
-
-    fn build_name_map<'a>(stored: impl Iterator<Item = &'a ValueName>) -> BTreeMap<ValueName, ValueName> {
-        stored.map(|stored| (stored.to_lowercase(), stored.clone())).collect()
     }
 
     /// Apply the changes defined in another key.
@@ -1520,6 +1502,76 @@ WINE REGISTRY Version 2
 "#
             .trim_start(),
             serialized
+        );
+    }
+
+    #[test]
+    fn remove_clears_lowercase_name_cache() {
+        let mut reg = Registry::new(Format::Regedit5).with(
+            r"HKEY_CURRENT_USER\Software\Foo",
+            Key::new().with("Bar", Value::Dword(1)),
+        );
+
+        reg.remove(&KeyName::new(r"HKEY_CURRENT_USER\Software\FOO"));
+        assert!(reg.keys().is_empty());
+        assert_eq!(
+            KeyName::new(r"HKEY_CURRENT_USER\Software\foo"),
+            reg.key_name(&KeyName::new(r"HKEY_CURRENT_USER\Software\foo"))
+        );
+
+        reg.insert(KeyName::new(r"HKEY_CURRENT_USER\Software\foo"), Key::new());
+        assert!(
+            reg.keys()
+                .contains_key(&KeyName::new(r"HKEY_CURRENT_USER\Software\foo"))
+        );
+
+        let mut key = Key::new().with("Bar", Value::Dword(1));
+        key.remove(&ValueName::named("BAR"));
+        assert!(key.values().is_empty());
+        assert_eq!(ValueName::named("bar"), key.value_name(&ValueName::named("bar")));
+
+        key.insert(ValueName::named("bar"), Value::Dword(2));
+        assert_eq!(Some(&Value::Dword(2)), key.values().get(&ValueName::named("bar")));
+    }
+
+    #[test]
+    fn insert_merges_values_case_insensitively_and_preserves_addendum() {
+        let input = "\
+Windows Registry Editor Version 5.00
+
+[HKEY_CURRENT_USER\\Software\\Foo] 12345
+\"Bar\"=\"1\"
+\"Keep\"=\"a\"
+
+[HKEY_CURRENT_USER\\Software\\foo]
+\"bar\"=\"2\"
+";
+        let deserialized = Registry::deserialize(input).unwrap();
+        let expected = Registry::new(Format::Regedit5).with(
+            r"HKEY_CURRENT_USER\Software\Foo",
+            Key::new()
+                .with_addendum("12345".to_string())
+                .with("Bar", Value::Sz("2".to_string()))
+                .with("Keep", Value::Sz("a".to_string())),
+        );
+        assert_eq!(expected, deserialized);
+
+        // Replacing a key with different casing via apply() uses the new casing.
+        let mut base = Registry::new(Format::Regedit5).with(
+            r"HKEY_CURRENT_USER\Software\Foo",
+            Key::new().with("Old", Value::Dword(1)),
+        );
+        let patch = Registry::new(Format::Regedit5).with(
+            r"HKEY_CURRENT_USER\Software\foo",
+            Key::replaced().with("New", Value::Dword(2)),
+        );
+        base.apply(patch);
+        assert_eq!(
+            Registry::new(Format::Regedit5).with(
+                r"HKEY_CURRENT_USER\Software\foo",
+                Key::new().with("New", Value::Dword(2)),
+            ),
+            base
         );
     }
 }

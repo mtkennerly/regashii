@@ -13,6 +13,10 @@
   * `Format::Wine2` `MultiSz` (`str(7):`) values now filter empty entries on deserialize
     and include the trailing `\0` terminator on serialize for non-empty lists.
   * Hex values now allow a `\` line continuation immediately after `hex:` or `hex(X):`.
+  * `Registry::remove` and `Key::remove` now remove the lowercase lookup cache entry
+    when the removed name contains uppercase characters.
+  * `Registry::insert` now merges values case-insensitively across repeated key sections
+    and preserves an existing addendum when the later section omits one.
 
 ## v0.4.0 (2025-03-28)
 
