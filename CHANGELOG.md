@@ -33,6 +33,7 @@
     Regedit and Wine formats.
   * Unparsable lines (such as malformed value lines starting with `"` or `@`, or `#` lines
     in non-Wine formats) are now skipped instead of silently truncating the rest of the file.
+  * Fixed BOM stripping and encoding detection for UTF-8-with-BOM and UTF-16BE-with-BOM files.
 
 ## v0.4.0 (2025-03-28)
 
